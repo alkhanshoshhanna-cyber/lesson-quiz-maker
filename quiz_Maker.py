@@ -124,8 +124,8 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
-  if "lesson_input" not in st.session_state:
-        st.session_state["lesson_input"] = ""
+    if "lesson_input" not in st.session_state:
+        st.session_state["lesson_input"]=""
     if "num_questions_slider" not in st.session_state:
         st.session_state["num_questions_slider"] = 5
     if "last_uploaded_name" not in st.session_state:
