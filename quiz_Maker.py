@@ -92,7 +92,7 @@ def clear_lesson_text() -> None:
 
 
 def set_quick_questions(count: int) -> None:
-    st.session_state["num_questions_slider"] = count
+    st.session_state["num_questions_slider_v2"] = count
 
 
 def main() -> None:
@@ -126,8 +126,8 @@ def main() -> None:
     )
     if "lesson_input" not in st.session_state:
         st.session_state["lesson_input"] = ""
-    if "num_questions_slider" not in st.session_state:
-        st.session_state["num_questions_slider"] = 5
+    if "num_questions_slider_v2" not in st.session_state:
+        st.session_state["num_questions_slider_v2"] = 5
     if "last_uploaded_name" not in st.session_state:
         st.session_state["last_uploaded_name"] = ""
     st.title("📝 صانع الأسئلة والاختبارات من الدروس")
@@ -206,16 +206,17 @@ def main() -> None:
         num_questions = st.slider(
             "عدد الأسئلة",
             min_value=3,
-            max_value=20,
-            key="num_questions_slider",
+            max_value=100,
+            step=1,
+            key="num_questions_slider_v2",
         )
         q_btn1, q_btn2, q_btn3 = st.columns(3)
         with q_btn1:
-            st.button("5 أسئلة", on_click=set_quick_questions, args=(5,), use_container_width=True)
-        with q_btn2:
             st.button("10 أسئلة", on_click=set_quick_questions, args=(10,), use_container_width=True)
+        with q_btn2:
+            st.button("25 سؤالاً", on_click=set_quick_questions, args=(25,), use_container_width=True)
         with q_btn3:
-            st.button("15 سؤالاً", on_click=set_quick_questions, args=(15,), use_container_width=True)
+            st.button("50 سؤالاً", on_click=set_quick_questions, args=(50,), use_container_width=True)
 
         difficulty = st.selectbox(
             "مستوى الصعوبة",
