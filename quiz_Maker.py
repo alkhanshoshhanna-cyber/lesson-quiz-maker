@@ -101,31 +101,31 @@ def main() -> None:
         page_icon="📝",
         layout="centered",
     )
-st.markdown(
-    """
-    <style>
-    .stApp, [data-testid="stMarkdownContainer"], .stMarkdown, p, li, ul, ol, h1, h2, h3, h4 {
-        direction: rtl !important;
-        text-align: right !important;
-    }
+    st.markdown(
+        """
+        <style>
+        .stApp, [data-testid="stMarkdownContainer"], .stMarkdown, p, li, ul, ol, h1, h2, h3, h4 {
+            direction: rtl !important;
+            text-align: right !important;
+        }
 
-    [data-testid="stMarkdownContainer"] ul,
-    [data-testid="stMarkdownContainer"] ol {
-        padding-right: 1.5rem !important;
-        padding-left: 0 !important;
-        margin-right: 0 !important;
-    }
+        [data-testid="stMarkdownContainer"] ul,
+        [data-testid="stMarkdownContainer"] ol {
+            padding-right: 1.5rem !important;
+            padding-left: 0 !important;
+            margin-right: 0 !important;
+        }
 
-    input, textarea, select {
-        direction: rtl !important;
-        text-align: right !important;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+        input, textarea, select {
+            direction: rtl !important;
+            text-align: right !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
     if "lesson_input" not in st.session_state:
-        st.session_state["lesson_input"]=""
+        st.session_state["lesson_input"] = ""
     if "num_questions_slider" not in st.session_state:
         st.session_state["num_questions_slider"] = 5
     if "last_uploaded_name" not in st.session_state:
