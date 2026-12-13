@@ -11,7 +11,7 @@ CHAT_MODEL = "gemini-3.5-flash-lite"
 
 
 def extract_text_from_upload(uploaded_file) -> str:
-    """استخراج النص من ملف PDF أو TXT مرفوع."""
+    """استخراج المحتوى من ملف PDF أو TXT مرفوع."""
     if uploaded_file is None:
         return ""
 
@@ -44,7 +44,7 @@ def get_image_mime_type(filename: str) -> str:
 
 
 def extract_text_from_image(client: genai.Client, uploaded_image) -> str:
-    """استخراج النص من صورة (سكرين شوت أو صفحة درس) باستخدام Gemini."""
+    """استخراج المحتوى المكتوب من صورة درس باستخدام Gemini."""
     if uploaded_image is None:
         return ""
 
@@ -52,7 +52,7 @@ def extract_text_from_image(client: genai.Client, uploaded_image) -> str:
     mime_type = get_image_mime_type(uploaded_image.name)
 
     prompt = (
-        "استخرج بدقة جميع النصوص المكتوبة في هذه الصورة كما هي وبنفس لغتها "
+        "استخرج بدقة جميع العبارات والفقرات الموجودة في هذه الصورة كما هي وبنفس لغتها "
         "(سواء كانت عربية أو ألمانية أو غيرها). "
         "حافظ على ترتيب الفقرات والأسطر قدر الإمكان، ولا تضف أي شرح أو تعليق من عندك."
     )
@@ -138,7 +138,7 @@ def generate_quiz_sheet(
     generate_variant_b: bool = False,
     mix_counts: tuple[int, int, int] | None = None,
 ) -> str:
-    """توليد ورقة اختبار منظمة للمعلم والطالب اعتماداً على نص الدرس فقط."""
+    """توليد ورقة اختبار منظمة للمعلم والطالب اعتماداً على محتوى الدرس فقط."""
     total_points = num_questions * points_per_question
     header_info = ""
     if subject_grade.strip() or lesson_title.strip() or exam_instructions.strip():
@@ -167,7 +167,7 @@ def generate_quiz_sheet(
     summary_instruction = ""
     if include_summary:
         summary_instruction = (
-            "- ابدأ بقسم مختصر بعنوان 'ملخص سريع لأفكار الدرس' يلخص أهم النقاط الواردة في النص فقط قبل الأسئلة.\n"
+            "- ابدأ بقسم مختصر بعنوان 'ملخص سريع لأفكار الدرس' يلخص أهم النقاط الواردة في الدرس فقط قبل الأسئلة.\n"
         )
 
     hints_instruction = ""
@@ -189,7 +189,7 @@ def generate_quiz_sheet(
         )
         answer_instruction = (
             "بعد نهاية الأسئلة، أضف قسماً منفصلاً بعنوان 'نموذج الإجابة والشرح للمعلّمة' "
-            f"يوضح الإجابة الصحيحة لكل سؤال وسبباً مختصراً لصحتها بالاعتماد على النص{wrong_opt_text}"
+            f"يوضح الإجابة الصحيحة لكل سؤال وسبباً مختصراً لصحتها بالاعتماد على الدرس{wrong_opt_text}"
         )
 
     variant_instruction = ""
@@ -200,7 +200,7 @@ def generate_quiz_sheet(
         )
 
     prompt = f"""أنت مساعد تربوي خبير تساعد معلمة المدرسة والطالب في إعداد أوراق العمل والاختبارات والمراجعة بدقة ووضوح.
-اعتمد على نص الدرس المرفق فقط دون إضافة معلومات خارجية غير مدعومة بالنص.
+اعتمد على محتوى الدرس المرفق فقط دون إضافة معلومات خارجية غير مدعومة به.
 
 الإعدادات المطلوبة:
 - لغة الأسئلة: {language}
@@ -215,7 +215,7 @@ def generate_quiz_sheet(
 {hints_instruction}- {answer_instruction}
 {variant_instruction}
 
-نص الدرس:
+محتوى الدرس:
 {lesson_text}
 """
     response = client.models.generate_content(
@@ -235,7 +235,7 @@ def generate_interactive_practice(
 ) -> list[dict]:
     """توليد أسئلة اختيار من متعدد تفاعلية بصيغة JSON للتدريب الذاتي داخل الصفحة."""
     focus_line = f"نطاق التركيز: {focus_notes.strip()}" if focus_notes.strip() else ""
-    prompt = f"""أنشئ {num_questions} سؤال اختيار من متعدد باللغة ({language}) وبمستوى صعوبة ({difficulty}) اعتماداً على نص الدرس فقط.
+    prompt = f"""أنشئ {num_questions} سؤال اختيار من متعدد باللغة ({language}) وبمستوى صعوبة ({difficulty}) اعتماداً على محتوى الدرس فقط.
 {focus_line}
 
 أعد النتيجة كقائمة JSON فقط دون أي نص إضافي قبلها أو بعدها، بحيث يكون كل عنصر كائناً بالبنية التالية:
@@ -243,12 +243,11 @@ def generate_interactive_practice(
   "question": "نص السؤال",
   "options": ["خيار 1", "خيار 2", "خيار 3", "خيار 4"],
   "answer_index": 0,
-  "hint": "تلميح مختصر دون كشف الإجابة",
-  "explanation": "شرح مختصر لسبب صحة الإجابة من النص"
+  "explanation": "شرح مختصر لسبب صحة الإجابة من الدرس"
 }}
 حيث answer_index هو رقم الخيار الصحيح من 0 إلى 3.
 
-نص الدرس:
+محتوى الدرس:
 {lesson_text}
 """
     response = client.models.generate_content(
@@ -286,7 +285,6 @@ def generate_interactive_practice(
                 "question": q_text,
                 "options": clean_opts,
                 "answer_index": ans_idx,
-                "hint": str(item.get("hint", "")).strip(),
                 "explanation": str(item.get("explanation", "")).strip(),
             }
         )
@@ -346,7 +344,7 @@ def main() -> None:
         st.session_state["interactive_submitted"] = False
 
     st.title("📝 صانع الأسئلة والاختبارات من الدروس")
-    st.caption("أداة متكاملة للمعلم والطالب: ارفعي ملف PDF/TXT أو صورة/سكرين شوت أو الصقي نص الدرس.")
+    st.caption("أداة متكاملة للمعلم والطالب: ارفعي ملف PDF/TXT أو صورة أو اكتبي محتوى الدرس.")
 
     api_key = os.environ.get("GEMINI_API_KEY") or st.secrets.get("GEMINI_API_KEY", "")
     if not api_key:
@@ -375,7 +373,7 @@ def main() -> None:
         )
     with up_col2:
         uploaded_image = st.file_uploader(
-            "أو صورة / سكرين شوت للدرس",
+            "صورة للدرس",
             type=["png", "jpg", "jpeg", "webp"],
         )
 
@@ -384,13 +382,13 @@ def main() -> None:
         st.session_state["last_uploaded_name"] = uploaded_file.name
         if extracted_text:
             st.session_state["lesson_input"] = extracted_text
-            st.success(f"تم استخراج النص من الملف: {uploaded_file.name}")
+            st.success(f"تم استخراج المحتوى من الملف: {uploaded_file.name}")
         else:
-            st.warning("لم يتم العثور على نص قابل للقراءة في هذا الملف (قد يكون ممسوحاً كصور فقط).")
+            st.warning("لم يتم العثور على محتوى قابل للقراءة في هذا الملف (قد يكون ممسوحاً كصور فقط).")
 
     if uploaded_image is not None and uploaded_image.name != st.session_state["last_uploaded_image_name"]:
         st.session_state["last_uploaded_image_name"] = uploaded_image.name
-        with st.spinner("جاري استخراج النص من الصورة..."):
+        with st.spinner("جاري استخراج المحتوى من الصورة..."):
             extracted_img_text = extract_text_from_image(client, uploaded_image)
         if extracted_img_text:
             if st.session_state["lesson_input"].strip():
@@ -399,22 +397,22 @@ def main() -> None:
                 )
             else:
                 st.session_state["lesson_input"] = extracted_img_text
-            st.success(f"تم استخراج النص من الصورة: {uploaded_image.name}")
+            st.success(f"تم استخراج المحتوى من الصورة: {uploaded_image.name}")
         else:
-            st.warning("لم يتمكن البرنامج من استخراج نص واضح من هذه الصورة.")
+            st.warning("لم يتمكن البرنامج من استخراج محتوى واضح من هذه الصورة.")
 
     text_header_col1, text_header_col2 = st.columns([4, 1])
     with text_header_col1:
-        st.markdown("**نص الدرس**")
+        st.markdown("**محتوى الدرس**")
     with text_header_col2:
-        st.button("مسح النص 🗑️", on_click=clear_lesson_text, use_container_width=True)
+        st.button("مسح المحتوى 🗑️", on_click=clear_lesson_text, use_container_width=True)
 
     lesson_text = st.text_area(
-        "نص الدرس",
+        "محتوى الدرس",
         key="lesson_input",
         height=200,
         label_visibility="collapsed",
-        placeholder="الصقي هنا فقرة أو ملخص الدرس أو ارفعي ملفاً/صورة لاستخراج النص تلقائياً...",
+        placeholder="اكتبي هنا فقرة أو ملخص الدرس أو ارفعي ملفاً أو صورة لاستخراج محتوى الدرس تلقائياً...",
     )
 
     col1, col2 = st.columns(2)
@@ -500,7 +498,7 @@ def main() -> None:
     with tab_sheet:
         if st.button("توليد الاختبار ✨", type="primary", use_container_width=True):
             if not lesson_text.strip():
-                st.error("يرجى إدخال نص الدرس أو رفع ملف أو صورة أولاً.")
+                st.error("يرجى إدخال محتوى الدرس أو رفع ملف أو صورة أولاً.")
             else:
                 with st.spinner("جاري إعداد الأسئلة وتنسيق الورقة..."):
                     result = generate_quiz_sheet(
@@ -554,7 +552,7 @@ def main() -> None:
         practice_count = st.slider("عدد أسئلة التدريب التفاعلي", min_value=3, max_value=25, value=min(10, num_questions), step=1)
         if st.button("بدء تدريب تفاعلي جديد 🚀", type="primary", use_container_width=True):
             if not lesson_text.strip():
-                st.error("يرجى إدخال نص الدرس أو رفع ملف أو صورة أولاً.")
+                st.error("يرجى إدخال محتوى الدرس أو رفع ملف أو صورة أولاً.")
             else:
                 with st.spinner("جاري تجهيز الأسئلة التفاعلية..."):
                     items = generate_interactive_practice(
@@ -573,9 +571,6 @@ def main() -> None:
             user_choices: list[int] = []
             for idx, q in enumerate(q_items):
                 st.markdown(f"**السؤال {idx + 1}: {q['question']}**")
-                if q.get("hint"):
-                    with st.expander(f"تلميح السؤال {idx + 1}"):
-                        st.write(q["hint"])
                 choice = st.radio(
                     f"اختاري الإجابة للسؤال {idx + 1}",
                     options=list(range(len(q["options"]))),
@@ -593,10 +588,25 @@ def main() -> None:
                 st.success(f"نتيجتك: {score} من {len(q_items)}")
                 for i, q in enumerate(q_items):
                     is_right = user_choices[i] == q["answer_index"]
-                    status_msg = "إجابة صحيحة" if is_right else f"الإجابة الصحيحة: {q['options'][q['answer_index']]}"
-                    st.markdown(f"- **السؤال {i + 1}:** {status_msg}")
-                    if q.get("explanation"):
-                        st.caption(q["explanation"])
+                    color = "#15803d" if is_right else "#b91c1c"
+                    bg = "#f0fdf4" if is_right else "#fef2f2"
+                    status_msg = (
+                        "إجابة صحيحة"
+                        if is_right
+                        else f"إجابة خاطئة — الإجابة الصحيحة: {escape(q['options'][q['answer_index']])}"
+                    )
+                    expl_html = (
+                        f"<div style='color:#374151; font-size:0.9rem; margin-top:4px;'>{escape(q['explanation'])}</div>"
+                        if q.get("explanation")
+                        else ""
+                    )
+                    st.markdown(
+                        f"<div style='background-color:{bg}; border-right:4px solid {color}; "
+                        f"padding:10px 12px; border-radius:6px; margin-bottom:8px;'>"
+                        f"<div style='color:{color}; font-weight:700;'>السؤال {i + 1}: {status_msg}</div>"
+                        f"{expl_html}</div>",
+                        unsafe_allow_html=True,
+                    )
 
 
 if __name__ == "__main__":
