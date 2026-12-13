@@ -3,6 +3,7 @@ import json
 import os
 from html import escape
 from google import genai
+from google.genai import types
 from pypdf import PdfReader
 import streamlit as st
 
@@ -30,6 +31,40 @@ def extract_text_from_upload(uploaded_file) -> str:
         return "\n\n".join(pages_text).strip()
 
     return ""
+
+
+def get_image_mime_type(filename: str) -> str:
+    """تحديد نوع MIME المناسب للصورة المرفوعة."""
+    lower_name = filename.lower()
+    if lower_name.endswith(".png"):
+        return "image/png"
+    if lower_name.endswith(".webp"):
+        return "image/webp"
+    return "image/jpeg"
+
+
+def extract_text_from_image(client: genai.Client, uploaded_image) -> str:
+    """استخراج النص من صورة (سكرين شوت أو صفحة درس) باستخدام Gemini."""
+    if uploaded_image is None:
+        return ""
+
+    image_bytes = uploaded_image.getvalue()
+    mime_type = get_image_mime_type(uploaded_image.name)
+
+    prompt = (
+        "استخرج بدقة جميع النصوص المكتوبة في هذه الصورة كما هي وبنفس لغتها "
+        "(سواء كانت عربية أو ألمانية أو غيرها). "
+        "حافظ على ترتيب الفقرات والأسطر قدر الإمكان، ولا تضف أي شرح أو تعليق من عندك."
+    )
+
+    response = client.models.generate_content(
+        model=CHAT_MODEL,
+        contents=[
+            types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+            prompt,
+        ],
+    )
+    return (response.text or "").strip()
 
 
 def build_printable_html(title: str, markdown_content: str) -> str:
@@ -261,6 +296,7 @@ def generate_interactive_practice(
 def clear_lesson_text() -> None:
     st.session_state["lesson_input"] = ""
     st.session_state["last_uploaded_name"] = ""
+    st.session_state["last_uploaded_image_name"] = ""
 
 
 def set_quick_questions(count: int) -> None:
@@ -302,13 +338,15 @@ def main() -> None:
         st.session_state["num_questions_slider_v2"] = 10
     if "last_uploaded_name" not in st.session_state:
         st.session_state["last_uploaded_name"] = ""
+    if "last_uploaded_image_name" not in st.session_state:
+        st.session_state["last_uploaded_image_name"] = ""
     if "interactive_questions" not in st.session_state:
         st.session_state["interactive_questions"] = []
     if "interactive_submitted" not in st.session_state:
         st.session_state["interactive_submitted"] = False
 
     st.title("📝 صانع الأسئلة والاختبارات من الدروس")
-    st.caption("أداة متكاملة للمعلم والطالب: ارفعي ملف PDF/TXT أو الصقي نص الدرس لتوليد أوراق عمل أو تدريب تفاعلي.")
+    st.caption("أداة متكاملة للمعلم والطالب: ارفعي ملف PDF/TXT أو صورة/سكرين شوت أو الصقي نص الدرس.")
 
     api_key = os.environ.get("GEMINI_API_KEY") or st.secrets.get("GEMINI_API_KEY", "")
     if not api_key:
@@ -329,10 +367,18 @@ def main() -> None:
             placeholder="مثال: الجهاز الهضمي",
         )
 
-    uploaded_file = st.file_uploader(
-        "أو ارفعي ملف الدرس (PDF أو TXT)",
-        type=["pdf", "txt"],
-    )
+    up_col1, up_col2 = st.columns(2)
+    with up_col1:
+        uploaded_file = st.file_uploader(
+            "ملف الدرس (PDF أو TXT)",
+            type=["pdf", "txt"],
+        )
+    with up_col2:
+        uploaded_image = st.file_uploader(
+            "أو صورة / سكرين شوت للدرس",
+            type=["png", "jpg", "jpeg", "webp"],
+        )
+
     if uploaded_file is not None and uploaded_file.name != st.session_state["last_uploaded_name"]:
         extracted_text = extract_text_from_upload(uploaded_file)
         st.session_state["last_uploaded_name"] = uploaded_file.name
@@ -341,6 +387,21 @@ def main() -> None:
             st.success(f"تم استخراج النص من الملف: {uploaded_file.name}")
         else:
             st.warning("لم يتم العثور على نص قابل للقراءة في هذا الملف (قد يكون ممسوحاً كصور فقط).")
+
+    if uploaded_image is not None and uploaded_image.name != st.session_state["last_uploaded_image_name"]:
+        st.session_state["last_uploaded_image_name"] = uploaded_image.name
+        with st.spinner("جاري استخراج النص من الصورة..."):
+            extracted_img_text = extract_text_from_image(client, uploaded_image)
+        if extracted_img_text:
+            if st.session_state["lesson_input"].strip():
+                st.session_state["lesson_input"] = (
+                    f"{st.session_state['lesson_input'].strip()}\n\n{extracted_img_text}"
+                )
+            else:
+                st.session_state["lesson_input"] = extracted_img_text
+            st.success(f"تم استخراج النص من الصورة: {uploaded_image.name}")
+        else:
+            st.warning("لم يتمكن البرنامج من استخراج نص واضح من هذه الصورة.")
 
     text_header_col1, text_header_col2 = st.columns([4, 1])
     with text_header_col1:
@@ -353,7 +414,7 @@ def main() -> None:
         key="lesson_input",
         height=200,
         label_visibility="collapsed",
-        placeholder="الصقي هنا فقرة أو ملخص الدرس لتوليد الأسئلة منه...",
+        placeholder="الصقي هنا فقرة أو ملخص الدرس أو ارفعي ملفاً/صورة لاستخراج النص تلقائياً...",
     )
 
     col1, col2 = st.columns(2)
@@ -439,7 +500,7 @@ def main() -> None:
     with tab_sheet:
         if st.button("توليد الاختبار ✨", type="primary", use_container_width=True):
             if not lesson_text.strip():
-                st.error("يرجى إدخال نص الدرس أو رفع ملف أولاً.")
+                st.error("يرجى إدخال نص الدرس أو رفع ملف أو صورة أولاً.")
             else:
                 with st.spinner("جاري إعداد الأسئلة وتنسيق الورقة..."):
                     result = generate_quiz_sheet(
@@ -493,7 +554,7 @@ def main() -> None:
         practice_count = st.slider("عدد أسئلة التدريب التفاعلي", min_value=3, max_value=25, value=min(10, num_questions), step=1)
         if st.button("بدء تدريب تفاعلي جديد 🚀", type="primary", use_container_width=True):
             if not lesson_text.strip():
-                st.error("يرجى إدخال نص الدرس أو رفع ملف أولاً.")
+                st.error("يرجى إدخال نص الدرس أو رفع ملف أو صورة أولاً.")
             else:
                 with st.spinner("جاري تجهيز الأسئلة التفاعلية..."):
                     items = generate_interactive_practice(
