@@ -11,7 +11,7 @@ CHAT_MODEL = "gemini-3.5-flash-lite"
 
 
 def extract_text_from_upload(uploaded_file) -> str:
-    """استخراج المحتوى من ملف PDF أو TXT مرفوع."""
+    """استخراج محتوى الدرس من ملف PDF أو TXT مرفوع."""
     if uploaded_file is None:
         return ""
 
@@ -44,7 +44,7 @@ def get_image_mime_type(filename: str) -> str:
 
 
 def extract_text_from_image(client: genai.Client, uploaded_image) -> str:
-    """استخراج المحتوى المكتوب من صورة درس باستخدام Gemini."""
+    """استخراج محتوى الدرس المكتوب من صورة باستخدام Gemini."""
     if uploaded_image is None:
         return ""
 
@@ -301,6 +301,22 @@ def set_quick_questions(count: int) -> None:
     st.session_state["num_questions_slider_v2"] = count
 
 
+def apply_preset(q_type: str, count: int, diff: str) -> None:
+    st.session_state["question_type_select"] = q_type
+    st.session_state["num_questions_slider_v2"] = count
+    st.session_state["difficulty_select"] = diff
+
+
+def get_encouragement_message(percentage: float) -> str:
+    if percentage >= 90:
+        return "ممتاز جداً! إتقان رائع لمحتوى الدرس."
+    if percentage >= 70:
+        return "أداء جيد جداً! أنت على الطريق الصحيح، وبقليل من المراجعة تصل للكمال."
+    if percentage >= 50:
+        return "بداية موفقة! راجعي الأسئلة التي أخطأتِ فيها ثم جرّبي إعادتها."
+    return "لا بأس، كل محاولة تقرّبكِ أكثر! جرّبي إعادة التدريب على الأسئلة الخاطئة بهدوء."
+
+
 def main() -> None:
     st.set_page_config(
         page_title="صانع الأسئلة والاختبارات للمعلمة والطالب",
@@ -342,6 +358,8 @@ def main() -> None:
         st.session_state["interactive_questions"] = []
     if "interactive_submitted" not in st.session_state:
         st.session_state["interactive_submitted"] = False
+    if "practice_round_id" not in st.session_state:
+        st.session_state["practice_round_id"] = 0
 
     st.title("📝 صانع الأسئلة والاختبارات من الدروس")
     st.caption("أداة متكاملة للمعلم والطالب: ارفعي ملف PDF/TXT أو صورة أو اكتبي محتوى الدرس.")
@@ -352,6 +370,30 @@ def main() -> None:
         st.stop()
 
     client = genai.Client(api_key=api_key)
+
+    st.markdown("**قوالب جاهزة سريعة:**")
+    p_col1, p_col2, p_col3 = st.columns(3)
+    with p_col1:
+        st.button(
+            "اختبار قصير (10) ⚡",
+            on_click=apply_preset,
+            args=("اختيار من متعدد", 10, "تقويم الفهم (متوسط)"),
+            use_container_width=True,
+        )
+    with p_col2:
+        st.button(
+            "مراجعة شاملة (30) 📚",
+            on_click=apply_preset,
+            args=("متنوع (اختيار من متعدد، صح وخطأ، قصيرة)", 30, "تقويم الفهم (متوسط)"),
+            use_container_width=True,
+        )
+    with p_col3:
+        st.button(
+            "تحدّي متقدم (15) 🧠",
+            on_click=apply_preset,
+            args=("اختيار من متعدد", 15, "تحدّي وتفكير (متقدم)"),
+            use_container_width=True,
+        )
 
     meta_col1, meta_col2 = st.columns(2)
     with meta_col1:
@@ -429,6 +471,7 @@ def main() -> None:
                 "أسئلة قصيرة",
                 "متنوع (اختيار من متعدد، صح وخطأ، قصيرة)",
             ],
+            key="question_type_select",
         )
         output_mode = st.selectbox(
             "طريقة عرض النتيجة",
@@ -461,6 +504,7 @@ def main() -> None:
                 "تقويم الفهم (متوسط)",
                 "تحدّي وتفكير (متقدم)",
             ],
+            key="difficulty_select",
         )
 
     mix_counts = None
@@ -525,6 +569,8 @@ def main() -> None:
         if "last_quiz_result" in st.session_state and st.session_state["last_quiz_result"]:
             st.divider()
             st.markdown(st.session_state["last_quiz_result"])
+            with st.expander("نسخ سريع للنتيجة 📋"):
+                st.code(st.session_state["last_quiz_result"], language=None)
             dl_col1, dl_col2 = st.columns(2)
             base_name = f"اختبار_{lesson_title.strip() or 'الدرس'}"
             with dl_col1:
@@ -565,9 +611,13 @@ def main() -> None:
                     )
                 st.session_state["interactive_questions"] = items
                 st.session_state["interactive_submitted"] = False
+                st.session_state["practice_round_id"] += 1
 
         q_items = st.session_state.get("interactive_questions", [])
+        round_id = st.session_state.get("practice_round_id", 0)
         if q_items:
+            st.caption(f"إجمالي الأسئلة في هذه الجولة: {len(q_items)}")
+            st.progress(1.0 if st.session_state.get("interactive_submitted") else 0.0)
             user_choices: list[int] = []
             for idx, q in enumerate(q_items):
                 st.markdown(f"**السؤال {idx + 1}: {q['question']}**")
@@ -575,7 +625,7 @@ def main() -> None:
                     f"اختاري الإجابة للسؤال {idx + 1}",
                     options=list(range(len(q["options"]))),
                     format_func=lambda i, opts=q["options"]: opts[i],
-                    key=f"practice_q_{idx}",
+                    key=f"practice_q_{round_id}_{idx}",
                 )
                 user_choices.append(choice)
                 st.divider()
@@ -585,9 +635,13 @@ def main() -> None:
 
             if st.session_state.get("interactive_submitted"):
                 score = sum(1 for i, q in enumerate(q_items) if user_choices[i] == q["answer_index"])
-                st.success(f"نتيجتك: {score} من {len(q_items)}")
+                pct = (score / len(q_items)) * 100 if q_items else 0.0
+                st.success(f"نتيجتك: {score} من {len(q_items)} ({pct:.0f}%) — {get_encouragement_message(pct)}")
+                wrong_items: list[dict] = []
                 for i, q in enumerate(q_items):
                     is_right = user_choices[i] == q["answer_index"]
+                    if not is_right:
+                        wrong_items.append(q)
                     color = "#15803d" if is_right else "#b91c1c"
                     bg = "#f0fdf4" if is_right else "#fef2f2"
                     status_msg = (
@@ -607,6 +661,12 @@ def main() -> None:
                         f"{expl_html}</div>",
                         unsafe_allow_html=True,
                     )
+
+                if wrong_items and st.button("أعد تدريبي على الأسئلة الخاطئة فقط 🔁", use_container_width=True):
+                    st.session_state["interactive_questions"] = wrong_items
+                    st.session_state["interactive_submitted"] = False
+                    st.session_state["practice_round_id"] += 1
+                    st.rerun()
 
 
 if __name__ == "__main__":
