@@ -656,4 +656,110 @@ def main() -> None:
                         generate_variant_b=generate_variant_b,
                         mix_counts=mix_counts,
                     )
-                st
+                st.session_state["last_quiz_result"] = result
+
+        if "last_quiz_result" in st.session_state and st.session_state["last_quiz_result"]:
+            st.divider()
+            st.markdown(st.session_state["last_quiz_result"])
+            with st.expander("نسخ سريع للنتيجة 📋"):
+                st.code(st.session_state["last_quiz_result"], language=None)
+            dl_col1, dl_col2 = st.columns(2)
+            base_name = f"اختبار_{selected_subject}_{lesson_title.strip() or 'الدرس'}"
+            with dl_col1:
+                st.download_button(
+                    label="تحميل كملف نصي (.txt) 📥",
+                    data=st.session_state["last_quiz_result"],
+                    file_name=f"{base_name}.txt",
+                    mime="text/plain",
+                    use_container_width=True,
+                )
+            with dl_col2:
+                printable_html = build_printable_html(
+                    title=lesson_title.strip() or f"اختبار {selected_subject}",
+                    markdown_content=st.session_state["last_quiz_result"],
+                )
+                st.download_button(
+                    label="تحميل صفحة جاهزة للطباعة (.html) 🖨️",
+                    data=printable_html,
+                    file_name=f"{base_name}.html",
+                    mime="text/html",
+                    use_container_width=True,
+                )
+
+    with tab_practice:
+        practice_count = st.slider("عدد أسئلة التدريب التفاعلي", min_value=3, max_value=25, value=min(10, num_questions), step=1)
+        if st.button("بدء تدريب تفاعلي جديد 🚀", type="primary", use_container_width=True):
+            if not lesson_text.strip():
+                st.error("يرجى إدخال محتوى الدرس أو رفع ملف أو صورة أولاً.")
+            else:
+                with st.spinner("جاري تجهيز الأسئلة التفاعلية..."):
+                    items = generate_interactive_practice(
+                        client=client,
+                        lesson_text=lesson_text.strip(),
+                        language=language,
+                        num_questions=practice_count,
+                        difficulty=difficulty,
+                        focus_notes=focus_notes,
+                    )
+                st.session_state["interactive_questions"] = items
+                st.session_state["interactive_submitted"] = False
+                st.session_state["practice_round_id"] += 1
+
+        q_items = st.session_state.get("interactive_questions", [])
+        round_id = st.session_state.get("practice_round_id", 0)
+        if q_items:
+            st.caption(f"إجمالي الأسئلة في هذه الجولة: {len(q_items)}")
+            st.progress(1.0 if st.session_state.get("interactive_submitted") else 0.0)
+            user_choices: list[int] = []
+            for idx, q in enumerate(q_items):
+                st.markdown(f"**السؤال {idx + 1}: {q['question']}**")
+                choice = st.radio(
+                    f"اختاري الإجابة للسؤال {idx + 1}",
+                    options=list(range(len(q["options"]))),
+                    format_func=lambda i, opts=q["options"]: opts[i],
+                    key=f"practice_q_{round_id}_{idx}",
+                )
+                user_choices.append(choice)
+                st.divider()
+
+            if st.button("تحقق من إجاباتي ✅", use_container_width=True):
+                st.session_state["interactive_submitted"] = True
+
+            if st.session_state.get("interactive_submitted"):
+                score = sum(1 for i, q in enumerate(q_items) if user_choices[i] == q["answer_index"])
+                pct = (score / len(q_items)) * 100 if q_items else 0.0
+                st.success(f"نتيجتك: {score} من {len(q_items)} ({pct:.0f}%) — {get_encouragement_message(pct)}")
+                wrong_items: list[dict] = []
+                for i, q in enumerate(q_items):
+                    is_right = user_choices[i] == q["answer_index"]
+                    if not is_right:
+                        wrong_items.append(q)
+                    color = "#15803d" if is_right else "#b91c1c"
+                    bg = "#f0fdf4" if is_right else "#fef2f2"
+                    status_msg = (
+                        "إجابة صحيحة"
+                        if is_right
+                        else f"إجابة خاطئة — الإجابة الصحيحة: {escape(q['options'][q['answer_index']])}"
+                    )
+                    expl_html = (
+                        f"<div style='color:#374151; font-size:0.9rem; margin-top:4px;'>{escape(q['explanation'])}</div>"
+                        if q.get("explanation")
+                        else ""
+                    )
+                    st.markdown(
+                        f"<div style='background-color:{bg}; border-right:4px solid {color}; "
+                        f"padding:10px 12px; border-radius:6px; margin-bottom:8px;'>"
+                        f"<div style='color:{color}; font-weight:700;'>السؤال {i + 1}: {status_msg}</div>"
+                        f"{expl_html}</div>",
+                        unsafe_allow_html=True,
+                    )
+
+                if wrong_items and st.button("أعد تدريبي على الأسئلة الخاطئة فقط 🔁", use_container_width=True):
+                    st.session_state["interactive_questions"] = wrong_items
+                    st.session_state["interactive_submitted"] = False
+                    st.session_state["practice_round_id"] += 1
+                    st.rerun()
+
+
+if __name__ == "__main__":
+    main()
