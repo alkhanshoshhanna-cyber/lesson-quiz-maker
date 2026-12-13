@@ -1,5 +1,7 @@
 import io
+import json
 import os
+from html import escape
 from google import genai
 from pypdf import PdfReader
 import streamlit as st
@@ -30,7 +32,59 @@ def extract_text_from_upload(uploaded_file) -> str:
     return ""
 
 
-def generate_quiz(
+def build_printable_html(title: str, markdown_content: str) -> str:
+    """بناء صفحة HTML منسقة للطباعة أو الحفظ كـ PDF مع دعم RTL."""
+    safe_title = escape(title or "ورقة اختبار")
+    safe_body = escape(markdown_content).replace("\n", "<br>\n")
+    return f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <title>{safe_title}</title>
+  <style>
+    body {{
+      font-family: "Tahoma", "Arial", sans-serif;
+      direction: rtl;
+      text-align: right;
+      margin: 32px;
+      line-height: 1.8;
+      color: #111827;
+    }}
+    .sheet {{
+      max-width: 820px;
+      margin: 0 auto;
+    }}
+    .print-bar {{
+      margin-bottom: 20px;
+    }}
+    button {{
+      padding: 8px 16px;
+      font-size: 14px;
+      cursor: pointer;
+    }}
+    @media print {{
+      .print-bar {{
+        display: none;
+      }}
+      body {{
+        margin: 12px;
+      }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="print-bar">
+      <button onclick="window.print()">طباعة أو حفظ كـ PDF</button>
+    </div>
+    <div>{safe_body}</div>
+  </div>
+</body>
+</html>
+"""
+
+
+def generate_quiz_sheet(
     client: genai.Client,
     lesson_text: str,
     language: str,
@@ -40,41 +94,91 @@ def generate_quiz(
     output_mode: str,
     subject_grade: str = "",
     lesson_title: str = "",
+    exam_instructions: str = "",
+    focus_notes: str = "",
+    points_per_question: int = 1,
+    include_summary: bool = False,
+    include_hints: bool = False,
+    explain_wrong_options: bool = False,
+    generate_variant_b: bool = False,
+    mix_counts: tuple[int, int, int] | None = None,
 ) -> str:
-    """توليد أسئلة اختبار مناسبة لمعلمة المدرسة اعتماداً على نص الدرس فقط."""
+    """توليد ورقة اختبار منظمة للمعلم والطالب اعتماداً على نص الدرس فقط."""
+    total_points = num_questions * points_per_question
     header_info = ""
-    if subject_grade.strip() or lesson_title.strip():
+    if subject_grade.strip() or lesson_title.strip() or exam_instructions.strip():
         header_info = (
             f"أضف في بداية الاختبار ترويسة منظمة تتضمن:\n"
             f"- المادة / الصف: {subject_grade.strip() or 'غير محدد'}\n"
             f"- عنوان الدرس: {lesson_title.strip() or 'غير محدد'}\n"
-            f"- الاسم: ............................   التاريخ: .... / .... / 2026\n\n"
+            f"- الاسم: ............................   التاريخ: .... / .... / 2026   الدرجة الكلية: {total_points}\n"
+        )
+        if exam_instructions.strip():
+            header_info += f"- تعليمات وملاحظات الاختبار: {exam_instructions.strip()}\n"
+        header_info += "\n"
+
+    mix_details = ""
+    if question_type.startswith("متنوع") and mix_counts is not None:
+        mcq_c, tf_c, short_c = mix_counts
+        mix_details = (
+            f"- توزيع الأسئلة المتنوعة: {mcq_c} اختيار من متعدد، "
+            f"{tf_c} صح وخطأ، {short_c} أسئلة قصيرة.\n"
+        )
+
+    focus_section = ""
+    if focus_notes.strip():
+        focus_section = f"- نطاق التركيز أو الاستبعاد المطلوب: {focus_notes.strip()}\n"
+
+    summary_instruction = ""
+    if include_summary:
+        summary_instruction = (
+            "- ابدأ بقسم مختصر بعنوان 'ملخص سريع لأفكار الدرس' يلخص أهم النقاط الواردة في النص فقط قبل الأسئلة.\n"
+        )
+
+    hints_instruction = ""
+    if include_hints:
+        hints_instruction = (
+            "- أضف تحت كل سؤال سطراً قصيراً بعنوان 'تلميح:' يوجّه الطالب للفكرة دون ذكر الإجابة مباشرة.\n"
         )
 
     if output_mode == "ورقة الأسئلة للطلاب فقط":
         answer_instruction = (
-            "3. اعرض الأسئلة فقط بشكل مرتب وجاهز للطباعة للطلاب، "
-            "ولا تكتب الإجابات الصحيحة أو الشرح في النهاية."
+            "اعرض الأسئلة فقط بشكل مرتب وجاهز للطباعة للطلاب، "
+            "ولا تكتب الإجابات الصحيحة أو الشرح في نهاية الورقة."
         )
     else:
+        wrong_opt_text = (
+            " مع توضيح سبب خطأ الخيارات الأخرى غير الصحيحة إن وجدت."
+            if explain_wrong_options
+            else "."
+        )
         answer_instruction = (
-            "3. بعد نهاية الأسئلة، أضف قسماً منفصلاً بعنوان 'نموذج الإجابة والشرح للمعلّمة' "
-            "يوضح الإجابة الصحيحة لكل سؤال وسبباً مختصراً لصحتها بالاعتماد على النص."
+            "بعد نهاية الأسئلة، أضف قسماً منفصلاً بعنوان 'نموذج الإجابة والشرح للمعلّمة' "
+            f"يوضح الإجابة الصحيحة لكل سؤال وسبباً مختصراً لصحتها بالاعتماد على النص{wrong_opt_text}"
         )
 
-    prompt = f"""أنت مساعد تربوي خبير تساعد معلمة المدرسة في إعداد أوراق العمل والاختبارات بسرعة ودقة.
-أنشئ اختباراً اعتماداً على نص الدرس المرفق فقط دون إضافة معلومات خارجية غير مدعومة بالنص.
+    variant_instruction = ""
+    if generate_variant_b:
+        variant_instruction = (
+            "بعد إنهاء النموذج الأول بالكامل، أنشئ قسماً مستقلاً بعنوان 'نموذج (ب) مكافئ' "
+            "بنفس عدد الأسئلة ومستوى الصعوبة وتغطية نفس أفكار الدرس بصياغات مختلفة."
+        )
+
+    prompt = f"""أنت مساعد تربوي خبير تساعد معلمة المدرسة والطالب في إعداد أوراق العمل والاختبارات والمراجعة بدقة ووضوح.
+اعتمد على نص الدرس المرفق فقط دون إضافة معلومات خارجية غير مدعومة بالنص.
 
 الإعدادات المطلوبة:
 - لغة الأسئلة: {language}
 - نوع الأسئلة: {question_type}
 - عدد الأسئلة: {num_questions}
+- درجة كل سؤال: {points_per_question}
 - مستوى الصعوبة: {difficulty}
-
-التنسيق المطلوب:
-{header_info}1. اعرض الأسئلة مرقمة بوضوح وبصياغة تربوية سليمة مناسبة للطلاب.
-2. إذا كان النوع 'اختيار من متعدد'، ضع 4 خيارات واضحة لكل سؤال (أ، ب، ج، د).
-{answer_instruction}
+{mix_details}{focus_section}
+التعليمات التنظيمية:
+{header_info}{summary_instruction}- رقّم الأسئلة بوضوح واكتب قيمة الدرجة بجانب كل سؤال (مثلاً: [{points_per_question} د]).
+- إذا كان النوع 'اختيار من متعدد' (أو ضمن الأسئلة المتنوعة)، ضع 4 خيارات واضحة لكل سؤال (أ، ب، ج، د).
+{hints_instruction}- {answer_instruction}
+{variant_instruction}
 
 نص الدرس:
 {lesson_text}
@@ -84,6 +188,74 @@ def generate_quiz(
         contents=prompt,
     )
     return response.text or "لم يتم توليد أي محتوى."
+
+
+def generate_interactive_practice(
+    client: genai.Client,
+    lesson_text: str,
+    language: str,
+    num_questions: int,
+    difficulty: str,
+    focus_notes: str = "",
+) -> list[dict]:
+    """توليد أسئلة اختيار من متعدد تفاعلية بصيغة JSON للتدريب الذاتي داخل الصفحة."""
+    focus_line = f"نطاق التركيز: {focus_notes.strip()}" if focus_notes.strip() else ""
+    prompt = f"""أنشئ {num_questions} سؤال اختيار من متعدد باللغة ({language}) وبمستوى صعوبة ({difficulty}) اعتماداً على نص الدرس فقط.
+{focus_line}
+
+أعد النتيجة كقائمة JSON فقط دون أي نص إضافي قبلها أو بعدها، بحيث يكون كل عنصر كائناً بالبنية التالية:
+{{
+  "question": "نص السؤال",
+  "options": ["خيار 1", "خيار 2", "خيار 3", "خيار 4"],
+  "answer_index": 0,
+  "hint": "تلميح مختصر دون كشف الإجابة",
+  "explanation": "شرح مختصر لسبب صحة الإجابة من النص"
+}}
+حيث answer_index هو رقم الخيار الصحيح من 0 إلى 3.
+
+نص الدرس:
+{lesson_text}
+"""
+    response = client.models.generate_content(
+        model=CHAT_MODEL,
+        contents=prompt,
+        config={"response_mime_type": "application/json"},
+    )
+    raw = (response.text or "").strip()
+    if raw.startswith("```"):
+        lines = raw.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].startswith("```"):
+            lines = lines[:-1]
+        raw = "\n".join(lines).strip()
+
+    parsed = json.loads(raw)
+    if not isinstance(parsed, list):
+        return []
+
+    clean_items: list[dict] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        q_text = str(item.get("question", "")).strip()
+        opts = item.get("options", [])
+        if not q_text or not isinstance(opts, list) or len(opts) < 2:
+            continue
+        clean_opts = [str(o).strip() for o in opts[:4]]
+        ans_idx = item.get("answer_index", 0)
+        if not isinstance(ans_idx, int) or ans_idx < 0 or ans_idx >= len(clean_opts):
+            ans_idx = 0
+        clean_items.append(
+            {
+                "question": q_text,
+                "options": clean_opts,
+                "answer_index": ans_idx,
+                "hint": str(item.get("hint", "")).strip(),
+                "explanation": str(item.get("explanation", "")).strip(),
+            }
+        )
+    return clean_items
 
 
 def clear_lesson_text() -> None:
@@ -97,14 +269,14 @@ def set_quick_questions(count: int) -> None:
 
 def main() -> None:
     st.set_page_config(
-        page_title="صانع الأسئلة والاختبارات للمعلمة",
+        page_title="صانع الأسئلة والاختبارات للمعلمة والطالب",
         page_icon="📝",
         layout="centered",
     )
     st.markdown(
         """
         <style>
-        .stApp, [data-testid="stMarkdownContainer"], .stMarkdown, p, li, ul, ol, h1, h2, h3, h4 {
+        .stApp, [data-testid="stMarkdownContainer"], .stMarkdown, p, li, ul, ol, h1, h2, h3, h4, label {
             direction: rtl !important;
             text-align: right !important;
         }
@@ -127,11 +299,16 @@ def main() -> None:
     if "lesson_input" not in st.session_state:
         st.session_state["lesson_input"] = ""
     if "num_questions_slider_v2" not in st.session_state:
-        st.session_state["num_questions_slider_v2"] = 5
+        st.session_state["num_questions_slider_v2"] = 10
     if "last_uploaded_name" not in st.session_state:
         st.session_state["last_uploaded_name"] = ""
+    if "interactive_questions" not in st.session_state:
+        st.session_state["interactive_questions"] = []
+    if "interactive_submitted" not in st.session_state:
+        st.session_state["interactive_submitted"] = False
+
     st.title("📝 صانع الأسئلة والاختبارات من الدروس")
-    st.caption("نسخة المعلمة: ارفعي ملف PDF/TXT أو الصقي نص الدرس لتوليد اختبار منظم في ثوانٍ.")
+    st.caption("أداة متكاملة للمعلم والطالب: ارفعي ملف PDF/TXT أو الصقي نص الدرس لتوليد أوراق عمل أو تدريب تفاعلي.")
 
     api_key = os.environ.get("GEMINI_API_KEY") or st.secrets.get("GEMINI_API_KEY", "")
     if not api_key:
@@ -227,33 +404,138 @@ def main() -> None:
             ],
         )
 
-    if st.button("توليد الاختبار ✨", type="primary", use_container_width=True):
-        if not lesson_text.strip():
-            st.error("يرجى إدخال نص الدرس أو رفع ملف أولاً.")
-        else:
-            with st.spinner("جاري إعداد الأسئلة وتنسيق الورقة..."):
-                result = generate_quiz(
-                    client=client,
-                    lesson_text=lesson_text.strip(),
-                    language=language,
-                    question_type=question_type,
-                    num_questions=num_questions,
-                    difficulty=difficulty,
-                    output_mode=output_mode,
-                    subject_grade=subject_grade,
-                    lesson_title=lesson_title,
-                )
-            st.session_state["last_quiz_result"] = result
+    mix_counts = None
+    if question_type.startswith("متنوع"):
+        st.markdown("**توزيع أعداد الأسئلة المتنوعة:**")
+        m_col1, m_col2, m_col3 = st.columns(3)
+        with m_col1:
+            mcq_c = st.number_input("اختيار من متعدد", min_value=0, max_value=100, value=max(1, num_questions // 2), step=1)
+        with m_col2:
+            tf_c = st.number_input("صح وخطأ", min_value=0, max_value=100, value=max(1, num_questions // 4), step=1)
+        with m_col3:
+            short_c = st.number_input("أسئلة قصيرة", min_value=0, max_value=100, value=max(0, num_questions - (num_questions // 2) - (num_questions // 4)), step=1)
+        mix_counts = (int(mcq_c), int(tf_c), int(short_c))
 
-    if "last_quiz_result" in st.session_state and st.session_state["last_quiz_result"]:
-        st.divider()
-        st.markdown(st.session_state["last_quiz_result"])
-        st.download_button(
-            label="تحميل الاختبار كملف نصي 📥",
-            data=st.session_state["last_quiz_result"],
-            file_name=f"اختبار_{lesson_title.strip() or 'الدرس'}.txt",
-            mime="text/plain",
-        )
+    with st.expander("خيارات إضافية للمعلم والطالب (الدرجات، التلميحات، الملخص، النموذج ب)"):
+        opt_col1, opt_col2 = st.columns(2)
+        with opt_col1:
+            points_per_question = st.number_input("درجة كل سؤال", min_value=1, max_value=50, value=1, step=1)
+            exam_instructions = st.text_input(
+                "تعليمات أو ملاحظات الاختبار (اختياري)",
+                placeholder="مثال: الزمن 30 دقيقة - أجب عن جميع الأسئلة",
+            )
+            focus_notes = st.text_input(
+                "نطاق التركيز أو الاستبعاد (اختياري)",
+                placeholder="مثال: ركّز على التعاريف والمقارنات",
+            )
+        with opt_col2:
+            include_summary = st.checkbox("إضافة ملخص سريع لأفكار الدرس قبل الأسئلة", value=False)
+            include_hints = st.checkbox("إضافة تلميحات تساعد الطالب دون حرق الإجابة", value=False)
+            explain_wrong_options = st.checkbox("توضيح سبب خطأ الخيارات الأخرى في نموذج الإجابة", value=False)
+            generate_variant_b = st.checkbox("توليد نموذج إضافي مكافئ (نموذج ب)", value=False)
+
+    tab_sheet, tab_practice = st.tabs(["📄 ورقة الاختبار والطباعة", "🎯 التدريب التفاعلي للطالب"])
+
+    with tab_sheet:
+        if st.button("توليد الاختبار ✨", type="primary", use_container_width=True):
+            if not lesson_text.strip():
+                st.error("يرجى إدخال نص الدرس أو رفع ملف أولاً.")
+            else:
+                with st.spinner("جاري إعداد الأسئلة وتنسيق الورقة..."):
+                    result = generate_quiz_sheet(
+                        client=client,
+                        lesson_text=lesson_text.strip(),
+                        language=language,
+                        question_type=question_type,
+                        num_questions=num_questions,
+                        difficulty=difficulty,
+                        output_mode=output_mode,
+                        subject_grade=subject_grade,
+                        lesson_title=lesson_title,
+                        exam_instructions=exam_instructions,
+                        focus_notes=focus_notes,
+                        points_per_question=int(points_per_question),
+                        include_summary=include_summary,
+                        include_hints=include_hints,
+                        explain_wrong_options=explain_wrong_options,
+                        generate_variant_b=generate_variant_b,
+                        mix_counts=mix_counts,
+                    )
+                st.session_state["last_quiz_result"] = result
+
+        if "last_quiz_result" in st.session_state and st.session_state["last_quiz_result"]:
+            st.divider()
+            st.markdown(st.session_state["last_quiz_result"])
+            dl_col1, dl_col2 = st.columns(2)
+            base_name = f"اختبار_{lesson_title.strip() or 'الدرس'}"
+            with dl_col1:
+                st.download_button(
+                    label="تحميل كملف نصي (.txt) 📥",
+                    data=st.session_state["last_quiz_result"],
+                    file_name=f"{base_name}.txt",
+                    mime="text/plain",
+                    use_container_width=True,
+                )
+            with dl_col2:
+                printable_html = build_printable_html(
+                    title=lesson_title.strip() or "ورقة اختبار",
+                    markdown_content=st.session_state["last_quiz_result"],
+                )
+                st.download_button(
+                    label="تحميل صفحة جاهزة للطباعة (.html) 🖨️",
+                    data=printable_html,
+                    file_name=f"{base_name}.html",
+                    mime="text/html",
+                    use_container_width=True,
+                )
+
+    with tab_practice:
+        practice_count = st.slider("عدد أسئلة التدريب التفاعلي", min_value=3, max_value=25, value=min(10, num_questions), step=1)
+        if st.button("بدء تدريب تفاعلي جديد 🚀", type="primary", use_container_width=True):
+            if not lesson_text.strip():
+                st.error("يرجى إدخال نص الدرس أو رفع ملف أولاً.")
+            else:
+                with st.spinner("جاري تجهيز الأسئلة التفاعلية..."):
+                    items = generate_interactive_practice(
+                        client=client,
+                        lesson_text=lesson_text.strip(),
+                        language=language,
+                        num_questions=practice_count,
+                        difficulty=difficulty,
+                        focus_notes=focus_notes,
+                    )
+                st.session_state["interactive_questions"] = items
+                st.session_state["interactive_submitted"] = False
+
+        q_items = st.session_state.get("interactive_questions", [])
+        if q_items:
+            user_choices: list[int] = []
+            for idx, q in enumerate(q_items):
+                st.markdown(f"**السؤال {idx + 1}: {q['question']}**")
+                if q.get("hint"):
+                    with st.expander(f"تلميح السؤال {idx + 1}"):
+                        st.write(q["hint"])
+                choice = st.radio(
+                    f"اختاري الإجابة للسؤال {idx + 1}",
+                    options=list(range(len(q["options"]))),
+                    format_func=lambda i, opts=q["options"]: opts[i],
+                    key=f"practice_q_{idx}",
+                )
+                user_choices.append(choice)
+                st.divider()
+
+            if st.button("تحقق من إجاباتي ✅", use_container_width=True):
+                st.session_state["interactive_submitted"] = True
+
+            if st.session_state.get("interactive_submitted"):
+                score = sum(1 for i, q in enumerate(q_items) if user_choices[i] == q["answer_index"])
+                st.success(f"نتيجتك: {score} من {len(q_items)}")
+                for i, q in enumerate(q_items):
+                    is_right = user_choices[i] == q["answer_index"]
+                    status_msg = "إجابة صحيحة" if is_right else f"الإجابة الصحيحة: {q['options'][q['answer_index']]}"
+                    st.markdown(f"- **السؤال {i + 1}:** {status_msg}")
+                    if q.get("explanation"):
+                        st.caption(q["explanation"])
 
 
 if __name__ == "__main__":
