@@ -9,9 +9,52 @@ import streamlit as st
 
 CHAT_MODEL = "gemini-3.5-flash-lite"
 
+LIBYAN_GRADES = [
+    "الصف الأول الابتدائي",
+    "الصف الثاني الابتدائي",
+    "الصف الثالث الابتدائي",
+    "الصف الرابع الابتدائي",
+    "الصف الخامس الابتدائي",
+    "الصف السادس الابتدائي",
+    "الصف الأول الإعدادي (السابع)",
+    "الصف الثاني الإعدادي (الثامن)",
+    "الصف الثالث الإعدادي (التاسع / الشهادة الإعدادية)",
+    "الصف الأول الثانوي",
+    "الصف الثاني الثانوي",
+    "الصف الثالث الثانوي",
+    "مرحلة جامعية / عام",
+]
 
-def extract_text_from_upload(uploaded_file) -> str:
-    """استخراج محتوى الدرس من ملف PDF أو TXT مرفوع."""
+GRADE_DRIVE_LINKS = {
+    "الصف الأول الابتدائي": "https://drive.google.com/drive/folders/1JXcsJ3CYyirwdqYdHbpHYbjcsXDjESr1?usp=drive_link",
+    "الصف الثاني الابتدائي": "https://drive.google.com/drive/folders/1TcIQt8SCOuNkxUnz0xK_VAFr10mmCBvd?usp=drive_link",
+    "الصف الثالث الابتدائي": "https://drive.google.com/drive/folders/1dRKIf-xea_HKjPQsg-pQZAC19TJBt0zA?usp=drive_link",
+    "الصف الرابع الابتدائي": "https://drive.google.com/drive/folders/1fiBfojms1GWEMcJ-NYQrJsKpGy1e_m7_?usp=drive_link",
+    "الصف الخامس الابتدائي": "https://drive.google.com/drive/folders/1FtgQJuUTvRNocu6nuVFWX9t3YrpI8EzX?usp=drive_link",
+    "الصف السادس الابتدائي": "https://drive.google.com/drive/folders/17j2CFig4LTX0WPsCOXKjLt1ouphZdoKH?usp=drive_link",
+    "الصف الأول الإعدادي (السابع)": "https://drive.google.com/drive/folders/1rN9NXuXMxvNjrZqJAHAcNUAxDgL_-iP2?usp=drive_link",
+    "الصف الثاني الإعدادي (الثامن)": "https://drive.google.com/drive/folders/1Bx2kOhkv-czwCkpljBMMDWxoWsYh4vSD?usp=drive_link",
+    "الصف الثالث الإعدادي (التاسع / الشهادة الإعدادية)": "https://drive.google.com/drive/folders/1dI18uSgFz4_lQ5YjeOYCIermen-lmFRX?usp=drive_link",
+}
+
+LIBYAN_SUBJECTS = [
+    "الرياضيات",
+    "العلوم",
+    "الفيزياء",
+    "الكيمياء",
+    "الأحياء",
+    "اللغة العربية",
+    "اللغة الإنجليزية",
+    "التاريخ",
+    "الجغرافيا",
+    "التربية الإسلامية",
+    "الحاسوب / تقنية المعلومات",
+    "مادة أخرى / جامعية (اكتبيها في العنوان)",
+]
+
+
+def extract_text_from_upload(uploaded_file, specific_page: int | None = None) -> str:
+    """استخراج محتوى الدرس من ملف PDF (كل الصفحات أو صفحة محددة) أو TXT."""
     if uploaded_file is None:
         return ""
 
@@ -23,11 +66,21 @@ def extract_text_from_upload(uploaded_file) -> str:
 
     if file_name.endswith(".pdf"):
         reader = PdfReader(io.BytesIO(raw_bytes))
+        total_pages = len(reader.pages)
+        if total_pages == 0:
+            return ""
+
+        if specific_page is not None:
+            if specific_page < 1 or specific_page > total_pages:
+                return ""
+            page_content = reader.pages[specific_page - 1].extract_text() or ""
+            return page_content.strip()
+
         pages_text = []
-        for page in reader.pages:
+        for idx, page in enumerate(reader.pages, start=1):
             page_content = page.extract_text() or ""
             if page_content.strip():
-                pages_text.append(page_content.strip())
+                pages_text.append(f"--- صفحة {idx} ---\n{page_content.strip()}")
         return "\n\n".join(pages_text).strip()
 
     return ""
@@ -53,7 +106,7 @@ def extract_text_from_image(client: genai.Client, uploaded_image) -> str:
 
     prompt = (
         "استخرج بدقة جميع العبارات والفقرات الموجودة في هذه الصورة كما هي وبنفس لغتها "
-        "(سواء كانت عربية أو ألمانية أو غيرها). "
+        "(سواء كانت عربية أو ألمانية أو إنجليزية أو غيرها). "
         "حافظ على ترتيب الفقرات والأسطر قدر الإمكان، ولا تضف أي شرح أو تعليق من عندك."
     )
 
@@ -127,7 +180,7 @@ def generate_quiz_sheet(
     num_questions: int,
     difficulty: str,
     output_mode: str,
-    subject_grade: str = "",
+    curriculum_meta: dict,
     lesson_title: str = "",
     exam_instructions: str = "",
     focus_notes: str = "",
@@ -140,12 +193,28 @@ def generate_quiz_sheet(
 ) -> str:
     """توليد ورقة اختبار منظمة للمعلم والطالب اعتماداً على محتوى الدرس فقط."""
     total_points = num_questions * points_per_question
+    grade_label = curriculum_meta.get("grade", "")
+    subject_label = curriculum_meta.get("subject", "")
+    edition_label = curriculum_meta.get("edition", "")
+    page_label = curriculum_meta.get("page", "")
+
+    meta_parts = []
+    if grade_label:
+        meta_parts.append(f"الصف / المرحلة: {grade_label}")
+    if subject_label:
+        meta_parts.append(f"المادة: {subject_label}")
+    if edition_label:
+        meta_parts.append(f"الطبعة: {edition_label}")
+    if page_label:
+        meta_parts.append(f"الصفحة: {page_label}")
+
     header_info = ""
-    if subject_grade.strip() or lesson_title.strip() or exam_instructions.strip():
-        header_info = (
-            f"أضف في بداية الاختبار ترويسة منظمة تتضمن:\n"
-            f"- المادة / الصف: {subject_grade.strip() or 'غير محدد'}\n"
-            f"- عنوان الدرس: {lesson_title.strip() or 'غير محدد'}\n"
+    if meta_parts or lesson_title.strip() or exam_instructions.strip():
+        header_info = "أضف في بداية الاختبار ترويسة منظمة تتضمن:\n"
+        if meta_parts:
+            header_info += f"- بيانات المادة والمرحلة: {' | '.join(meta_parts)}\n"
+        header_info += f"- عنوان الدرس / الموضوع: {lesson_title.strip() or 'غير محدد'}\n"
+        header_info += (
             f"- الاسم: ............................   التاريخ: .... / .... / 2026   الدرجة الكلية: {total_points}\n"
         )
         if exam_instructions.strip():
@@ -293,7 +362,7 @@ def generate_interactive_practice(
 
 def clear_lesson_text() -> None:
     st.session_state["lesson_input"] = ""
-    st.session_state["last_uploaded_name"] = ""
+    st.session_state["last_uploaded_key"] = ""
     st.session_state["last_uploaded_image_name"] = ""
 
 
@@ -319,7 +388,7 @@ def get_encouragement_message(percentage: float) -> str:
 
 def main() -> None:
     st.set_page_config(
-        page_title="صانع الأسئلة والاختبارات للمعلمة والطالب",
+        page_title="صانع الأسئلة والاختبارات",
         page_icon="📝",
         layout="centered",
     )
@@ -350,8 +419,8 @@ def main() -> None:
         st.session_state["lesson_input"] = ""
     if "num_questions_slider_v2" not in st.session_state:
         st.session_state["num_questions_slider_v2"] = 10
-    if "last_uploaded_name" not in st.session_state:
-        st.session_state["last_uploaded_name"] = ""
+    if "last_uploaded_key" not in st.session_state:
+        st.session_state["last_uploaded_key"] = ""
     if "last_uploaded_image_name" not in st.session_state:
         st.session_state["last_uploaded_image_name"] = ""
     if "interactive_questions" not in st.session_state:
@@ -362,7 +431,7 @@ def main() -> None:
         st.session_state["practice_round_id"] = 0
 
     st.title("📝 صانع الأسئلة والاختبارات من الدروس")
-    st.caption("أداة متكاملة للمعلم والطالب: ارفعي ملف PDF/TXT أو صورة أو اكتبي محتوى الدرس.")
+    st.caption("أداة شاملة للمعلم والطالب والجامعي: افتحي كتب التعليم الأساسي مباشرة أو ارفعي ملف PDF/TXT أو صورة أو اكتبي محتوى الدرس.")
 
     api_key = os.environ.get("GEMINI_API_KEY") or st.secrets.get("GEMINI_API_KEY", "")
     if not api_key:
@@ -370,6 +439,30 @@ def main() -> None:
         st.stop()
 
     client = genai.Client(api_key=api_key)
+
+    st.markdown("**بيانات الصف والمادة:**")
+    curr_col1, curr_col2, curr_col3, curr_col4 = st.columns([2.1, 2, 1.4, 1.1])
+    with curr_col1:
+        selected_grade = st.selectbox("الصف / المرحلة", options=LIBYAN_GRADES, index=3)
+    with curr_col2:
+        selected_subject = st.selectbox("المادة", options=LIBYAN_SUBJECTS)
+    with curr_col3:
+        selected_edition = st.selectbox("الطبعة", options=["2021 / 2022", "2019 / 2021", "أخرى"])
+    with curr_col4:
+        page_number = st.number_input("رقم الصفحة", min_value=0, max_value=999, value=0, step=1, help="اكتبي 0 لاستخراج كامل الملف أو رقم صفحة محددة من ملف PDF")
+
+    grade_drive_url = GRADE_DRIVE_LINKS.get(selected_grade)
+    if grade_drive_url:
+        st.link_button(
+            f"📂 فتح مجلد كتب {selected_grade} (التعليم الأساسي 2021 / 2019-2021)",
+            url=grade_drive_url,
+            use_container_width=True,
+        )
+
+    lesson_title = st.text_input(
+        "عنوان الدرس / الموضوع (اختياري)",
+        placeholder="مثال: الوحدة الثانية - الجهاز الهضمي",
+    )
 
     st.markdown("**قوالب جاهزة سريعة:**")
     p_col1, p_col2, p_col3 = st.columns(3)
@@ -395,22 +488,10 @@ def main() -> None:
             use_container_width=True,
         )
 
-    meta_col1, meta_col2 = st.columns(2)
-    with meta_col1:
-        subject_grade = st.text_input(
-            "المادة / الصف (اختياري)",
-            placeholder="مثال: العلوم - الصف الرابع",
-        )
-    with meta_col2:
-        lesson_title = st.text_input(
-            "عنوان الدرس (اختياري)",
-            placeholder="مثال: الجهاز الهضمي",
-        )
-
     up_col1, up_col2 = st.columns(2)
     with up_col1:
         uploaded_file = st.file_uploader(
-            "ملف الدرس (PDF أو TXT)",
+            "ملف الدرس أو الكتاب (PDF أو TXT)",
             type=["pdf", "txt"],
         )
     with up_col2:
@@ -419,14 +500,18 @@ def main() -> None:
             type=["png", "jpg", "jpeg", "webp"],
         )
 
-    if uploaded_file is not None and uploaded_file.name != st.session_state["last_uploaded_name"]:
-        extracted_text = extract_text_from_upload(uploaded_file)
-        st.session_state["last_uploaded_name"] = uploaded_file.name
-        if extracted_text:
-            st.session_state["lesson_input"] = extracted_text
-            st.success(f"تم استخراج المحتوى من الملف: {uploaded_file.name}")
-        else:
-            st.warning("لم يتم العثور على محتوى قابل للقراءة في هذا الملف (قد يكون ممسوحاً كصور فقط).")
+    target_page = int(page_number) if int(page_number) > 0 else None
+    if uploaded_file is not None:
+        upload_key = f"{uploaded_file.name}_p{target_page or 'all'}"
+        if upload_key != st.session_state["last_uploaded_key"]:
+            extracted_text = extract_text_from_upload(uploaded_file, specific_page=target_page)
+            st.session_state["last_uploaded_key"] = upload_key
+            if extracted_text:
+                st.session_state["lesson_input"] = extracted_text
+                page_info = f" (الصفحة {target_page})" if target_page else ""
+                st.success(f"تم استخراج المحتوى من الملف: {uploaded_file.name}{page_info}")
+            else:
+                st.warning("لم يتم العثور على محتوى نصي في الملف أو الصفحة المحددة (قد تكون صفحة مصوّرة أو خارج نطاق الصفحات؛ يمكنكِ رفع صورة للصفحة مباشرة).")
 
     if uploaded_image is not None and uploaded_image.name != st.session_state["last_uploaded_image_name"]:
         st.session_state["last_uploaded_image_name"] = uploaded_image.name
@@ -461,7 +546,7 @@ def main() -> None:
     with col1:
         language = st.selectbox(
             "لغة الأسئلة",
-            options=["العربية", "الألمانية (Deutsch)"],
+            options=["العربية", "الإنجليزية (English)", "الألمانية (Deutsch)"],
         )
         question_type = st.selectbox(
             "نوع الأسئلة",
@@ -539,6 +624,13 @@ def main() -> None:
 
     tab_sheet, tab_practice = st.tabs(["📄 ورقة الاختبار والطباعة", "🎯 التدريب التفاعلي للطالب"])
 
+    curriculum_meta = {
+        "grade": selected_grade,
+        "subject": selected_subject,
+        "edition": selected_edition,
+        "page": str(int(page_number)) if int(page_number) > 0 else "",
+    }
+
     with tab_sheet:
         if st.button("توليد الاختبار ✨", type="primary", use_container_width=True):
             if not lesson_text.strip():
@@ -553,7 +645,7 @@ def main() -> None:
                         num_questions=num_questions,
                         difficulty=difficulty,
                         output_mode=output_mode,
-                        subject_grade=subject_grade,
+                        curriculum_meta=curriculum_meta,
                         lesson_title=lesson_title,
                         exam_instructions=exam_instructions,
                         focus_notes=focus_notes,
@@ -564,110 +656,4 @@ def main() -> None:
                         generate_variant_b=generate_variant_b,
                         mix_counts=mix_counts,
                     )
-                st.session_state["last_quiz_result"] = result
-
-        if "last_quiz_result" in st.session_state and st.session_state["last_quiz_result"]:
-            st.divider()
-            st.markdown(st.session_state["last_quiz_result"])
-            with st.expander("نسخ سريع للنتيجة 📋"):
-                st.code(st.session_state["last_quiz_result"], language=None)
-            dl_col1, dl_col2 = st.columns(2)
-            base_name = f"اختبار_{lesson_title.strip() or 'الدرس'}"
-            with dl_col1:
-                st.download_button(
-                    label="تحميل كملف نصي (.txt) 📥",
-                    data=st.session_state["last_quiz_result"],
-                    file_name=f"{base_name}.txt",
-                    mime="text/plain",
-                    use_container_width=True,
-                )
-            with dl_col2:
-                printable_html = build_printable_html(
-                    title=lesson_title.strip() or "ورقة اختبار",
-                    markdown_content=st.session_state["last_quiz_result"],
-                )
-                st.download_button(
-                    label="تحميل صفحة جاهزة للطباعة (.html) 🖨️",
-                    data=printable_html,
-                    file_name=f"{base_name}.html",
-                    mime="text/html",
-                    use_container_width=True,
-                )
-
-    with tab_practice:
-        practice_count = st.slider("عدد أسئلة التدريب التفاعلي", min_value=3, max_value=25, value=min(10, num_questions), step=1)
-        if st.button("بدء تدريب تفاعلي جديد 🚀", type="primary", use_container_width=True):
-            if not lesson_text.strip():
-                st.error("يرجى إدخال محتوى الدرس أو رفع ملف أو صورة أولاً.")
-            else:
-                with st.spinner("جاري تجهيز الأسئلة التفاعلية..."):
-                    items = generate_interactive_practice(
-                        client=client,
-                        lesson_text=lesson_text.strip(),
-                        language=language,
-                        num_questions=practice_count,
-                        difficulty=difficulty,
-                        focus_notes=focus_notes,
-                    )
-                st.session_state["interactive_questions"] = items
-                st.session_state["interactive_submitted"] = False
-                st.session_state["practice_round_id"] += 1
-
-        q_items = st.session_state.get("interactive_questions", [])
-        round_id = st.session_state.get("practice_round_id", 0)
-        if q_items:
-            st.caption(f"إجمالي الأسئلة في هذه الجولة: {len(q_items)}")
-            st.progress(1.0 if st.session_state.get("interactive_submitted") else 0.0)
-            user_choices: list[int] = []
-            for idx, q in enumerate(q_items):
-                st.markdown(f"**السؤال {idx + 1}: {q['question']}**")
-                choice = st.radio(
-                    f"اختاري الإجابة للسؤال {idx + 1}",
-                    options=list(range(len(q["options"]))),
-                    format_func=lambda i, opts=q["options"]: opts[i],
-                    key=f"practice_q_{round_id}_{idx}",
-                )
-                user_choices.append(choice)
-                st.divider()
-
-            if st.button("تحقق من إجاباتي ✅", use_container_width=True):
-                st.session_state["interactive_submitted"] = True
-
-            if st.session_state.get("interactive_submitted"):
-                score = sum(1 for i, q in enumerate(q_items) if user_choices[i] == q["answer_index"])
-                pct = (score / len(q_items)) * 100 if q_items else 0.0
-                st.success(f"نتيجتك: {score} من {len(q_items)} ({pct:.0f}%) — {get_encouragement_message(pct)}")
-                wrong_items: list[dict] = []
-                for i, q in enumerate(q_items):
-                    is_right = user_choices[i] == q["answer_index"]
-                    if not is_right:
-                        wrong_items.append(q)
-                    color = "#15803d" if is_right else "#b91c1c"
-                    bg = "#f0fdf4" if is_right else "#fef2f2"
-                    status_msg = (
-                        "إجابة صحيحة"
-                        if is_right
-                        else f"إجابة خاطئة — الإجابة الصحيحة: {escape(q['options'][q['answer_index']])}"
-                    )
-                    expl_html = (
-                        f"<div style='color:#374151; font-size:0.9rem; margin-top:4px;'>{escape(q['explanation'])}</div>"
-                        if q.get("explanation")
-                        else ""
-                    )
-                    st.markdown(
-                        f"<div style='background-color:{bg}; border-right:4px solid {color}; "
-                        f"padding:10px 12px; border-radius:6px; margin-bottom:8px;'>"
-                        f"<div style='color:{color}; font-weight:700;'>السؤال {i + 1}: {status_msg}</div>"
-                        f"{expl_html}</div>",
-                        unsafe_allow_html=True,
-                    )
-
-                if wrong_items and st.button("أعد تدريبي على الأسئلة الخاطئة فقط 🔁", use_container_width=True):
-                    st.session_state["interactive_questions"] = wrong_items
-                    st.session_state["interactive_submitted"] = False
-                    st.session_state["practice_round_id"] += 1
-                    st.rerun()
-
-
-if __name__ == "__main__":
-    main()
+                st
